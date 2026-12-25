@@ -18,6 +18,7 @@ export function makeInviteCode() {
 export class Relay extends EventEmitter {
   #self;
   #url = RELAY_URL;
+  #remoteUrl = '';
   #socket = null;
   #open = false;
   #ready = false;
@@ -48,6 +49,7 @@ export class Relay extends EventEmitter {
     this.#closing = false;
     debug(`invite start ${this.#url}`);
     this.#connect();
+    this.#refreshUrl(true);
   }
 
   stop() {
@@ -219,6 +221,7 @@ export class Relay extends EventEmitter {
     this.#refreshUrl(false);
     this.#timer = setTimeout(() => {
       this.#timer = null;
+      this.#useAlternateUrl();
       this.#connect();
     }, this.#retry);
     this.#retry = Math.min(this.#retry * 2, 15_000);
@@ -229,7 +232,23 @@ export class Relay extends EventEmitter {
     this.#refreshUrl(true);
     clearTimeout(this.#timer);
     this.#timer = null;
+    this.#useAlternateUrl();
     this.#connect();
+  }
+
+  #useAlternateUrl() {
+    if (this.#closing || this.#ready || this.#socket) return;
+    const alternate = this.#alternateUrl();
+    if (!alternate) return;
+    this.#url = alternate;
+    this.#offlineNotice = '';
+    debug(`invite switching to ${alternate}`);
+  }
+
+  #alternateUrl() {
+    if (this.#remoteUrl && this.#remoteUrl !== this.#url) return this.#remoteUrl;
+    if (RELAY_URL && RELAY_URL !== this.#url) return RELAY_URL;
+    return '';
   }
 
   #refreshUrl(force) {
@@ -249,15 +268,16 @@ export class Relay extends EventEmitter {
   }
 
   #applyUrl(url) {
-    if (this.#closing || !url || url === this.#url || this.#ready) return;
+    if (!url) return;
+    this.#remoteUrl = url;
+    if (this.#closing || url === this.#url || this.#ready || this.#socket) return;
     this.#url = url;
     this.#offlineNotice = '';
     debug(`invite switching to ${url}`);
-    this.#retry = 0;
+    this.#retry = 1000;
     clearTimeout(this.#timer);
     this.#timer = null;
-    if (this.#socket) this.#socket.close();
-    else this.#connect();
+    this.#connect();
   }
 
   #send(packet) {

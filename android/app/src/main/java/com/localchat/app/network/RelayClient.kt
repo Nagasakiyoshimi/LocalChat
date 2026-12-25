@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-const val RELAY_URL_DEFAULT = "wss://standards-sensor-significant-complement.trycloudflare.com"
+const val RELAY_URL_DEFAULT = "wss://commitments-directory-ion-electro.trycloudflare.com"
 private const val RELAY_URL_SOURCE = "https://api.github.com/repos/Nagasakiyoshimi/LocalChat/contents/relay/url.txt?ref=main"
 private const val MAX_FILE_BYTES = 8 * 1024 * 1024
 
@@ -44,6 +44,7 @@ class RelayClient(
     private var socket: WebSocket? = null
     @Volatile private var ready = false
     @Volatile private var url = RELAY_URL_DEFAULT
+    @Volatile private var remoteUrl = ""
     private var retryMs = 1000L
     private var offlineNotice = ""
     private var retryPending = false
@@ -56,6 +57,7 @@ class RelayClient(
         closing.set(false)
         DebugLog.log("invite connect now $url")
         connect()
+        refreshUrl(force = true)
     }
 
     fun stop() {
@@ -218,6 +220,7 @@ class RelayClient(
                 delay(wait)
                 retryMs = (retryMs * 2).coerceAtMost(15_000)
                 retryPending = false
+                useAlternateUrl()
                 connect()
             }
         }
@@ -279,7 +282,22 @@ class RelayClient(
         refreshUrl(force = true)
         retryPending = false
         retryMs = 1000
+        useAlternateUrl()
         connect()
+    }
+
+    private fun useAlternateUrl() {
+        if (closing.get() || ready || socket != null) return
+        val alternate = alternateUrl() ?: return
+        url = alternate
+        offlineNotice = ""
+        DebugLog.log("invite switching to $url")
+    }
+
+    private fun alternateUrl(): String? {
+        if (remoteUrl.startsWith("ws") && remoteUrl != url) return remoteUrl
+        if (RELAY_URL_DEFAULT != url) return RELAY_URL_DEFAULT
+        return null
     }
 
     private fun refreshUrl(force: Boolean) {
@@ -297,15 +315,15 @@ class RelayClient(
     }
 
     private fun applyUrl(remote: String) {
-        if (closing.get() || !remote.startsWith("ws") || remote == url || ready) return
+        if (!remote.startsWith("ws")) return
+        remoteUrl = remote
+        if (closing.get() || remote == url || ready || socket != null) return
         url = remote
         offlineNotice = ""
         DebugLog.log("invite switching to $url")
-        retryMs = 0
+        retryMs = 1000
         retryPending = false
-        val current = socket
-        if (current != null) current.close(1000, "url")
-        else connect()
+        connect()
     }
 
     private fun resolveUrl(): String {
